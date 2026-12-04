@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase/client";
@@ -28,6 +28,67 @@ export default function EmployeeLogin() {
   const [showPassword, setShowPassword] = useState(false);
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
+  const [checkingSession, setCheckingSession] = useState(true);
+
+  // Check whether an approved employee is already logged in
+  useEffect(() => {
+    let active = true;
+
+    async function checkEmployeeSession() {
+      try {
+        const {
+          data: { session },
+          error,
+        } = await supabase.auth.getSession();
+
+        if (error) throw error;
+
+        if (!session?.user) {
+          if (active) setCheckingSession(false);
+          return;
+        }
+
+        const { data: employee, error: employeeError } = await supabase
+          .from("employees")
+          .select("approval_status")
+          .eq("id", session.user.id)
+          .maybeSingle();
+
+        if (employeeError) throw employeeError;
+
+        if (employee?.approval_status === "approved") {
+          if (active) router.replace("/employee/dashboard");
+          return;
+        }
+
+        await supabase.auth.signOut();
+
+        if (active) {
+          setMessage(
+            employee
+              ? "Your account is waiting for Admin approval."
+              : "Employee profile not found."
+          );
+          setCheckingSession(false);
+        }
+      } catch (error) {
+        if (active) {
+          setMessage(
+            error instanceof Error
+              ? error.message
+              : "Unable to verify employee session."
+          );
+          setCheckingSession(false);
+        }
+      }
+    }
+
+    checkEmployeeSession();
+
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   async function handleLogin(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -72,7 +133,6 @@ export default function EmployeeLogin() {
       }
 
       router.replace("/employee/dashboard");
-
     } catch (error) {
       setMessage(
         error instanceof Error ? error.message : "Login failed."
@@ -82,9 +142,21 @@ export default function EmployeeLogin() {
     }
   }
 
+  if (checkingSession) {
+    return (
+      <main className="flex min-h-screen items-center justify-center px-5 text-white">
+        <div className="text-center">
+          <div className="medical-logo mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl text-3xl">
+            ✚
+          </div>
+          <p className="text-blue-300">Checking employee session...</p>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="flex min-h-screen items-center justify-center px-5 py-10 text-white">
-
       <div className="medical-card medical-glow w-full max-w-md rounded-3xl border border-blue-500/25 bg-[#111B2D]/95 p-8 shadow-2xl shadow-blue-950/30">
 
         <MedicalLogo />
@@ -110,7 +182,6 @@ export default function EmployeeLogin() {
         </div>
 
         <form onSubmit={handleLogin} className="space-y-5">
-
           <div>
             <label className="mb-2 block text-sm font-medium text-gray-300">
               Employee User ID
@@ -158,7 +229,6 @@ export default function EmployeeLogin() {
           >
             {loading ? "Signing in..." : "Login to Employee Portal →"}
           </button>
-
         </form>
 
         {message && (
@@ -170,7 +240,6 @@ export default function EmployeeLogin() {
         )}
 
         <div className="mt-7 border-t border-white/10 pt-6 text-center">
-
           <p className="text-sm text-gray-400">
             First time here?
           </p>
@@ -190,9 +259,7 @@ export default function EmployeeLogin() {
               ← Back to Homepage
             </Link>
           </div>
-
         </div>
-
       </div>
     </main>
   );

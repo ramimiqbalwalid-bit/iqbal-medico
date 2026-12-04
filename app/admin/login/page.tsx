@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase/client";
@@ -27,6 +27,62 @@ export default function AdminLogin() {
   const [showPassword, setShowPassword] = useState(false);
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
+  const [checkingSession, setCheckingSession] = useState(true);
+
+  // Check existing admin session when the page opens
+  useEffect(() => {
+    let active = true;
+
+    async function checkAdminSession() {
+      try {
+        const {
+          data: { session },
+          error,
+        } = await supabase.auth.getSession();
+
+        if (error) throw error;
+
+        if (!session?.user) {
+          if (active) setCheckingSession(false);
+          return;
+        }
+
+        const { data: admin, error: adminError } = await supabase
+          .from("admin_users")
+          .select("user_id")
+          .eq("user_id", session.user.id)
+          .maybeSingle();
+
+        if (adminError) throw adminError;
+
+        if (admin) {
+          if (active) router.replace("/admin/dashboard");
+        } else {
+          await supabase.auth.signOut();
+
+          if (active) {
+            setMessage("Access denied. Admin account required.");
+            setCheckingSession(false);
+          }
+        }
+      } catch (error) {
+        if (active) {
+          setMessage(
+            error instanceof Error
+              ? error.message
+              : "Unable to verify admin session."
+          );
+          setCheckingSession(false);
+        }
+      }
+    }
+
+    checkAdminSession();
+
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   async function handleLogin(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -34,7 +90,6 @@ export default function AdminLogin() {
     setMessage("");
 
     try {
-      // Step 1: Sign in
       const { data, error } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password,
@@ -48,7 +103,6 @@ export default function AdminLogin() {
         throw new Error("User information not found.");
       }
 
-      // Step 2: Verify admin account
       const { data: admin, error: adminError } = await supabase
         .from("admin_users")
         .select("user_id")
@@ -66,9 +120,7 @@ export default function AdminLogin() {
         throw new Error("Access denied. Admin account required.");
       }
 
-      // Step 3: Redirect to dashboard
       router.replace("/admin/dashboard");
-
     } catch (error) {
       setMessage(
         error instanceof Error ? error.message : "Login failed."
@@ -78,12 +130,23 @@ export default function AdminLogin() {
     }
   }
 
+  if (checkingSession) {
+    return (
+      <main className="flex min-h-screen items-center justify-center px-5 text-white">
+        <div className="text-center">
+          <div className="medical-logo mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl text-3xl">
+            ✚
+          </div>
+          <p className="text-blue-300">Checking admin session...</p>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="flex min-h-screen items-center justify-center px-5 py-10 text-white">
-
       <div className="medical-card medical-glow w-full max-w-md rounded-3xl border border-blue-500/30 bg-[#111a2b]/95 p-8 shadow-2xl">
 
-        {/* Medical Logo */}
         <div className="mb-6 text-center">
           <MedicalLogo />
 
@@ -109,7 +172,6 @@ export default function AdminLogin() {
         </div>
 
         <form onSubmit={handleLogin} className="space-y-5">
-
           <div>
             <label className="mb-2 block text-sm font-medium text-gray-300">
               Admin Email
@@ -157,7 +219,6 @@ export default function AdminLogin() {
           >
             {loading ? "Signing in..." : "Login to Admin Portal →"}
           </button>
-
         </form>
 
         {message && (
@@ -178,7 +239,6 @@ export default function AdminLogin() {
         <p className="mt-5 text-center text-xs text-gray-500">
           Secure Administration Portal
         </p>
-
       </div>
     </main>
   );

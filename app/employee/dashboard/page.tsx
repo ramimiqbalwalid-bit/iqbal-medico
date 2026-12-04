@@ -4,7 +4,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Html5Qrcode as Html5QrcodeType } from "html5-qrcode";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import { supabase } from "@/lib/supabase/client";
 
 const QR_CODE = "IQBAL-MEDICO-WORKPLACE-2026";
@@ -63,6 +62,21 @@ function formatTime(value: string | null) {
   });
 }
 
+function formatAttendanceDate(value: string) {
+  const [year, month, day] = value.split("-").map(Number);
+
+  return new Date(Date.UTC(year, month - 1, day, 12)).toLocaleDateString(
+    "en-US",
+    {
+      timeZone: "Asia/Dhaka",
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    }
+  );
+}
+
 export default function EmployeeDashboard() {
   const router = useRouter();
 
@@ -105,15 +119,40 @@ export default function EmployeeDashboard() {
     );
   }
 
-  async function loadAttendance(employeeId: string) {
-    const { data, error } = await supabase
+  async function loadAttendance(
+    employeeId: string,
+    preferredDate?: string
+  ) {
+    // First, look for an unfinished session from any date.
+    const { data: unfinished, error: unfinishedError } = await supabase
       .from("attendance")
       .select("*")
       .eq("employee_id", employeeId)
-      .eq("attendance_date", getDhakaDate())
+      .is("punch_out", null)
+      .order("attendance_date", { ascending: false })
+      .order("punch_in", { ascending: false })
+      .limit(1)
       .maybeSingle();
 
-    if (error) throw error;
+    if (unfinishedError) throw unfinishedError;
+
+    if (unfinished) {
+      setAttendance(unfinished as Attendance);
+      return;
+    }
+
+    // No unfinished session: show the preferred date
+    // after a successful Punch Out, or today's record.
+    const targetDate = preferredDate || getDhakaDate();
+
+    const { data, error: attendanceError } = await supabase
+      .from("attendance")
+      .select("*")
+      .eq("employee_id", employeeId)
+      .eq("attendance_date", targetDate)
+      .maybeSingle();
+
+    if (attendanceError) throw attendanceError;
 
     setAttendance(data as Attendance | null);
   }
@@ -188,7 +227,10 @@ export default function EmployeeDashboard() {
             );
 
             if (employee) {
-              await loadAttendance(employee.id);
+              await loadAttendance(
+                employee.id,
+                data?.attendance_date
+              );
             }
           } catch (err) {
             setError(
@@ -371,23 +413,17 @@ export default function EmployeeDashboard() {
           <div className="grid gap-5 sm:grid-cols-2">
             <div>
               <p className="text-sm text-gray-400">Full Name</p>
-              <p className="font-medium">
-                {employee?.full_name}
-              </p>
+              <p className="font-medium">{employee?.full_name}</p>
             </div>
 
             <div>
               <p className="text-sm text-gray-400">User ID</p>
-              <p className="font-medium">
-                {employee?.user_id}
-              </p>
+              <p className="font-medium">{employee?.user_id}</p>
             </div>
 
             <div>
               <p className="text-sm text-gray-400">Mobile Number</p>
-              <p className="font-medium">
-                {employee?.mobile_number}
-              </p>
+              <p className="font-medium">{employee?.mobile_number}</p>
             </div>
 
             <div>
@@ -399,11 +435,22 @@ export default function EmployeeDashboard() {
           </div>
         </section>
 
-        {/* Today's Attendance */}
+        {/* Attendance Session */}
         <section className="medical-card mb-6 rounded-2xl border border-blue-500/20 bg-[#111a2b]/95 p-6">
           <h2 className="mb-5 flex items-center gap-2 text-xl font-semibold text-blue-300">
-            <span>✚</span> Today&apos;s Attendance
+            <span>✚</span> Attendance Session
           </h2>
+
+          {attendance && (
+            <div className="mb-5">
+              <p className="text-sm text-gray-400">
+                Attendance Date
+              </p>
+              <p className="mt-1 font-medium text-white">
+                {formatAttendanceDate(attendance.attendance_date)}
+              </p>
+            </div>
+          )}
 
           <div className="mb-5">
             <p className="text-sm text-gray-400">Attendance Status</p>
@@ -444,7 +491,7 @@ export default function EmployeeDashboard() {
           {attendanceStatus === "Present" ? (
             <div className="rounded-xl border border-green-500/20 bg-green-500/10 p-5 text-center">
               <p className="font-semibold text-green-400">
-                Your attendance is complete for today.
+                Your attendance session is complete.
               </p>
             </div>
           ) : (
