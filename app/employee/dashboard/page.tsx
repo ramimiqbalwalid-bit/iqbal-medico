@@ -51,6 +51,37 @@ function getDhakaDate() {
   return `${get("year")}-${get("month")}-${get("day")}`;
 }
 
+function getPreviousDhakaDate() {
+  const [year, month, day] = getDhakaDate().split("-").map(Number);
+
+  const previous = new Date(Date.UTC(year, month - 1, day - 1));
+
+  return [
+    previous.getUTCFullYear(),
+    String(previous.getUTCMonth() + 1).padStart(2, "0"),
+    String(previous.getUTCDate()).padStart(2, "0"),
+  ].join("-");
+}
+
+function getDhakaMinutes() {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Dhaka",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date());
+
+  const hour = Number(
+    parts.find((part) => part.type === "hour")?.value ?? 0
+  );
+
+  const minute = Number(
+    parts.find((part) => part.type === "minute")?.value ?? 0
+  );
+
+  return hour * 60 + minute;
+}
+
 function formatTime(value: string | null) {
   if (!value) return "Not recorded";
 
@@ -123,7 +154,11 @@ export default function EmployeeDashboard() {
     employeeId: string,
     preferredDate?: string
   ) {
-    // First, look for an unfinished session from any date.
+    const today = getDhakaDate();
+    const yesterday = getPreviousDhakaDate();
+    const currentMinutes = getDhakaMinutes();
+
+    // Find the latest unfinished attendance session.
     const { data: unfinished, error: unfinishedError } = await supabase
       .from("attendance")
       .select("*")
@@ -137,13 +172,25 @@ export default function EmployeeDashboard() {
     if (unfinishedError) throw unfinishedError;
 
     if (unfinished) {
-      setAttendance(unfinished as Attendance);
-      return;
+      const isTodaySession =
+        unfinished.attendance_date === today;
+
+      const isYesterdaySessionWithinGracePeriod =
+        unfinished.attendance_date === yesterday &&
+        currentMinutes <= 120;
+
+      if (
+        isTodaySession ||
+        isYesterdaySessionWithinGracePeriod
+      ) {
+        setAttendance(unfinished as Attendance);
+        return;
+      }
     }
 
-    // No unfinished session: show the preferred date
-    // after a successful Punch Out, or today's record.
-    const targetDate = preferredDate || getDhakaDate();
+    // Old unfinished sessions are no longer active.
+    // Show today's record instead.
+    const targetDate = preferredDate || today;
 
     const { data, error: attendanceError } = await supabase
       .from("attendance")
@@ -264,6 +311,7 @@ export default function EmployeeDashboard() {
     router.replace("/employee/login");
   }
 
+  // Load employee and initial attendance.
   useEffect(() => {
     updateClock();
 
@@ -328,6 +376,26 @@ export default function EmployeeDashboard() {
       }
     };
   }, [router]);
+
+  // Recheck attendance every minute.
+  // This automatically closes the old session display after 2 AM.
+  useEffect(() => {
+    if (!employee?.id) return;
+
+    const refreshTimer = setInterval(async () => {
+      try {
+        await loadAttendance(employee.id);
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Attendance refresh failed."
+        );
+      }
+    }, 60000);
+
+    return () => clearInterval(refreshTimer);
+  }, [employee?.id]);
 
   const attendanceStatus = attendance
     ? attendance.punch_out
@@ -395,9 +463,7 @@ export default function EmployeeDashboard() {
             {clock}
           </h2>
 
-          <p className="mt-2 text-gray-300">
-            {date}
-          </p>
+          <p className="mt-2 text-gray-300">{date}</p>
 
           <p className="mt-2 text-xs text-gray-500">
             Asia/Dhaka (UTC+6)
@@ -474,6 +540,13 @@ export default function EmployeeDashboard() {
               </p>
             </div>
           </div>
+
+          {attendanceStatus === "Incomplete" &&
+            attendance?.attendance_date === getPreviousDhakaDate() && (
+              <p className="mt-4 text-sm text-yellow-400">
+                Previous day's Punch Out is available until 2:00 AM (Bangladesh time).
+              </p>
+            )}
         </section>
 
         {/* QR Scanner */}
